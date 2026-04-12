@@ -1,0 +1,13 @@
+{
+  "zookeep-project-guid": "208ef110-7f98-4738-8f2d-f655c0e6823c",
+  "name": "inputlog",
+  "repo-type": "python-2026-03",
+  "license": "CC0-1.0",
+  "repository": {
+    "name": "inputlog",
+    "visibility": "public"
+  },
+  "python-package": {
+    "name": "inputlog"
+  }
+}
