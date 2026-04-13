@@ -1,0 +1,134 @@
+{
+  "document": {
+    "document-id": "inputlog.spec.v0",
+    "title": "inputlog: Minimal Input Recorder and Player",
+    "purpose": "Define a simple, robust system for recording and replaying mouse and keyboard input events with high fidelity.",
+    "status": "draft",
+    "version": "v0.1"
+  },
+  "overview": {
+    "description": "inputlog is a minimal macro recorder/player inspired by TinyTask, focused on faithful capture and deterministic playback of user input.",
+    "philosophy": [
+      "Dumb playback first — no interpretation, no AI.",
+      "Record everything faithfully.",
+      "Keep recording and playback logically separate.",
+      "Single-file JSON storage.",
+      "CLI-first, with optional tkinter UI."
+    ]
+  },
+  "commands": {
+    "rec": "Record input events and save to JSON file.",
+    "play": "Replay input events from JSON file.",
+    "(default)": "Launch tkinter UI for manual control."
+  },
+  "hotkeys": {
+    "toggle_record": "Ctrl+Shift+Alt+R",
+    "toggle_playback": "Ctrl+Shift+Alt+P"
+  },
+  "storage": {
+    "format": "JSON",
+    "single_file": true,
+    "structure": {
+      "events": "ordered list of input events",
+      "metadata": {
+        "created_at": "timestamp",
+        "screen_width": "int",
+        "screen_height": "int"
+      }
+    }
+  },
+  "event_model": {
+    "time_model": "relative_deltas",
+    "fields": [
+      "dt (float seconds since previous event)",
+      "type (string)",
+      "payload (object)"
+    ],
+    "event_types": {
+      "mouse_move": {
+        "x": "int",
+        "y": "int"
+      },
+      "mouse_down": {
+        "button": "left|right|middle",
+        "x": "int",
+        "y": "int"
+      },
+      "mouse_up": {
+        "button": "left|right|middle",
+        "x": "int",
+        "y": "int"
+      },
+      "mouse_scroll": {
+        "dx": "int",
+        "dy": "int"
+      },
+      "key_down": {
+        "key": "string"
+      },
+      "key_up": {
+        "key": "string"
+      }
+    }
+  },
+  "recording": {
+    "library": "pynput (preferred) or keyboard+mouse",
+    "requirements": [
+      "Capture ALL mouse movement",
+      "Capture ALL mouse button up/down",
+      "Capture mouse wheel events (critical requirement)",
+      "Capture key down and key up separately",
+      "Preserve ordering exactly",
+      "Record time deltas between events"
+    ],
+    "start_behavior": [
+      "Immediately record initial mouse position",
+      "Optionally move mouse to known starting position"
+    ]
+  },
+  "playback": {
+    "library": "pynput Controller or equivalent",
+    "requirements": [
+      "Replay events in order",
+      "Respect dt timing between events",
+      "Reproduce mouse movement, clicks, scroll, and keyboard input",
+      "Set mouse to initial recorded position before playback"
+    ]
+  },
+  "tkinter_ui": {
+    "mode": "default command",
+    "features": [
+      "Record button",
+      "Playback button",
+      "Display current status (idle, recording, playing)",
+      "Save/load single JSON file via lionscliapp storage"
+    ]
+  },
+  "architecture": {
+    "modules": [
+      "recorder.py (input capture only)",
+      "player.py (playback only)",
+      "schema.py (event format definitions)",
+      "app.py (CLI + tkinter integration)"
+    ],
+    "principles": [
+      "Recorder and player must not depend on each other",
+      "Shared schema defines contract between them",
+      "App layer orchestrates behavior"
+    ]
+  },
+  "non_goals": [
+    "No scripting language",
+    "No conditional logic",
+    "No image recognition",
+    "No AI behavior",
+    "No scheduling"
+  ],
+  "future_extensions": [
+    "Playback speed control",
+    "Looping",
+    "Event editing",
+    "Filtering noisy mouse movement",
+    "AI-assisted macro abstraction"
+  ]
+}
