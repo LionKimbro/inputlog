@@ -12,22 +12,22 @@ def trim_recording(recording):
             continue
 
         j = i
-        last_event = event
 
         while j < len(events) and events[j]["type"] == "mouse_move":
-            last_event = events[j]
             j += 1
 
-        trimmed.append(
-            {
-                "dt": round(float(last_event["dt"]), 6),
-                "type": "mouse_move",
-                "payload": last_event["payload"],
-            }
-        )
+        move_run = events[i:j]
+        trimmed.extend(_trim_move_run(move_run))
         i = j
 
     return {
         "events": trimmed,
         "metadata": recording["metadata"],
     }
+
+
+def _trim_move_run(move_run):
+    if len(move_run) <= 10:
+        return move_run
+
+    return move_run[:5] + move_run[-5:]

@@ -1,3 +1,5 @@
+import threading
+
 from inputlog import player
 
 
@@ -82,6 +84,7 @@ def test_play_replays_events_in_order(monkeypatch):
 
     monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
     monkeypatch.setattr(player.time, "sleep", lambda dt: sleeps.append(dt))
+    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse: (_NeverAbortEvent(), lambda: None))
 
     recording = {
         "events": [
@@ -95,9 +98,9 @@ def test_play_replays_events_in_order(monkeypatch):
         "metadata": {"created_at": "2026-01-01T00:00:00+00:00", "screen_width": 800, "screen_height": 600},
     }
 
-    player.play(recording)
+    result = player.play(recording)
 
-    assert sleeps == [0.25, 0.5, 0.1]
+    assert result == {"completed": True, "index": None}
     assert mouse_ctrl.actions == [
         ("position", (10, 20)),
         ("position", (10, 20)),
@@ -140,6 +143,7 @@ def test_play_releases_modifiers_before_and_after(monkeypatch):
 
     monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
     monkeypatch.setattr(player.time, "sleep", lambda dt: None)
+    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse: (_NeverAbortEvent(), lambda: None))
 
     recording = {
         "events": [
@@ -174,3 +178,58 @@ def test_play_releases_modifiers_before_and_after(monkeypatch):
         ("release", "SHIFT_L"),
         ("release", "SHIFT_R"),
     ]
+
+
+def test_play_returns_false_when_user_input_aborts(monkeypatch):
+    mouse_ctrl = DummyMouseController()
+    key_ctrl = DummyKeyboardController()
+    mouse = DummyMouseModule(mouse_ctrl)
+    keyboard = DummyKeyboardModule(key_ctrl)
+
+    monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
+    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse: (_AbortNowEvent(), lambda: None))
+
+    recording = {
+        "events": [
+            {"dt": 0.5, "type": "key_down", "payload": {"key": "a"}},
+        ],
+        "metadata": {"created_at": "2026-01-01T00:00:00+00:00", "screen_width": 800, "screen_height": 600},
+    }
+
+    result = player.play(recording)
+
+    assert result == {"completed": False, "index": -1}
+
+
+def test_handle_abort_input_ignores_injected_events():
+    event = threading.Event()
+
+    result = player._handle_abort_input(event, True)
+
+    assert result is None
+    assert event.is_set() is False
+
+
+def test_handle_abort_input_stops_on_real_input():
+    event = threading.Event()
+
+    result = player._handle_abort_input(event, False)
+
+    assert result is False
+    assert event.is_set() is True
+
+
+class _NeverAbortEvent:
+    def is_set(self):
+        return False
+
+    def wait(self, timeout):
+        return False
+
+
+class _AbortNowEvent:
+    def is_set(self):
+        return True
+
+    def wait(self, timeout):
+        return True

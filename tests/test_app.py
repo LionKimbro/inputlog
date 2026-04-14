@@ -68,7 +68,10 @@ def test_cmd_play_reads_and_plays_recording(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(
         inputlog_app.player,
         "play",
-        lambda recording: seen.setdefault("recording", recording),
+        lambda recording: (
+            seen.setdefault("recording", recording),
+            {"completed": True, "index": None},
+        )[1],
     )
 
     inputlog_app.cmd_play()
@@ -80,6 +83,33 @@ def test_cmd_play_reads_and_plays_recording(monkeypatch, tmp_path, capsys):
     assert seen["recording"]["events"][0]["type"] == "key_down"
 
 
+def test_cmd_play_reports_abort(monkeypatch, tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        inputlog_app.player,
+        "play",
+        lambda recording: {"completed": False, "index": 17},
+    )
+
+    inputlog_app.cmd_play()
+
+    out = capsys.readouterr().out
+
+    assert "Playing recording from" in out
+    assert "Playback aborted by user input at event index 17." in out
+
+
 def test_cmd_trim_rewrites_recording(monkeypatch, tmp_path, capsys):
     app.reset()
     inputlog_app.declare()
@@ -89,7 +119,7 @@ def test_cmd_trim_rewrites_recording(monkeypatch, tmp_path, capsys):
     project_dir.mkdir(parents=True)
     recording_path = project_dir / "recording.json"
     recording_path.write_text(
-        '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":1}},{"dt":0.2,"type":"mouse_move","payload":{"x":2,"y":2}},{"dt":0.1,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":1}},{"dt":0.1,"type":"mouse_move","payload":{"x":2,"y":2}},{"dt":0.2,"type":"mouse_move","payload":{"x":3,"y":3}},{"dt":0.3,"type":"mouse_move","payload":{"x":4,"y":4}},{"dt":0.4,"type":"mouse_move","payload":{"x":5,"y":5}},{"dt":0.5,"type":"mouse_move","payload":{"x":6,"y":6}},{"dt":0.6,"type":"mouse_move","payload":{"x":7,"y":7}},{"dt":0.7,"type":"mouse_move","payload":{"x":8,"y":8}},{"dt":0.8,"type":"mouse_move","payload":{"x":9,"y":9}},{"dt":0.9,"type":"mouse_move","payload":{"x":10,"y":10}},{"dt":1.0,"type":"mouse_move","payload":{"x":11,"y":11}},{"dt":1.1,"type":"mouse_move","payload":{"x":12,"y":12}},{"dt":1.2,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
         encoding="utf-8",
     )
 
@@ -99,7 +129,7 @@ def test_cmd_trim_rewrites_recording(monkeypatch, tmp_path, capsys):
     result = recording_path.read_text(encoding="utf-8")
 
     assert "Trimmed recording in" in out
-    assert result == '{"events":[{"dt":0.2,"type":"mouse_move","payload":{"x":2,"y":2}},{"dt":0.1,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+    assert result == '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":1}},{"dt":0.1,"type":"mouse_move","payload":{"x":2,"y":2}},{"dt":0.2,"type":"mouse_move","payload":{"x":3,"y":3}},{"dt":0.3,"type":"mouse_move","payload":{"x":4,"y":4}},{"dt":0.4,"type":"mouse_move","payload":{"x":5,"y":5}},{"dt":0.7,"type":"mouse_move","payload":{"x":8,"y":8}},{"dt":0.8,"type":"mouse_move","payload":{"x":9,"y":9}},{"dt":0.9,"type":"mouse_move","payload":{"x":10,"y":10}},{"dt":1.0,"type":"mouse_move","payload":{"x":11,"y":11}},{"dt":1.1,"type":"mouse_move","payload":{"x":12,"y":12}},{"dt":1.2,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
 
 
 def test_cmd_expand_rewrites_recording_pretty(tmp_path, capsys):
@@ -122,3 +152,49 @@ def test_cmd_expand_rewrites_recording_pretty(tmp_path, capsys):
 
     assert "Expanded recording in" in out
     assert result == '{\n  "events": [\n    {\n      "dt": 0.0,\n      "type": "mouse_move",\n      "payload": {\n        "x": 1,\n        "y": 1\n      }\n    }\n  ],\n  "metadata": {\n    "created_at": "2026-01-01T00:00:00+00:00",\n    "screen_width": 800,\n    "screen_height": 600\n  }\n}\n'
+
+
+def test_cmd_compact_rewrites_recording_compact(tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{\n  "events": [\n    {\n      "dt": 0.0,\n      "type": "mouse_move",\n      "payload": {\n        "x": 1,\n        "y": 1\n      }\n    }\n  ],\n  "metadata": {\n    "created_at": "2026-01-01T00:00:00+00:00",\n    "screen_width": 800,\n    "screen_height": 600\n  }\n}\n',
+        encoding="utf-8",
+    )
+
+    inputlog_app.cmd_compact()
+
+    out = capsys.readouterr().out
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Compacted recording in" in out
+    assert result == '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":1}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+
+
+def test_cmd_limit_clamps_dt_values(tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+    app.ctx["trim"] = "0.1"
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.176025,"type":"mouse_move","payload":{"x":1,"y":1}},{"dt":0.05,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    inputlog_app.cmd_limit()
+
+    out = capsys.readouterr().out
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Limited recording in" in out
+    assert "trim=0.1" in out
+    assert result == '{"events":[{"dt":0.1,"type":"mouse_move","payload":{"x":1,"y":1}},{"dt":0.05,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
