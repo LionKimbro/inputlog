@@ -10,6 +10,7 @@ EVENT_TYPES = frozenset(
         "mouse_scroll",
         "key_down",
         "key_up",
+        "label",
     }
 )
 
@@ -38,3 +39,7 @@ def make_recording(events, metadata):
         "events": events,
         "metadata": metadata,
     }
+
+
+def make_label(text, dt=0.0):
+    return make_event(dt, "label", {"text": str(text)})

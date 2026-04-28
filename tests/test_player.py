@@ -80,11 +80,8 @@ def test_play_replays_events_in_order(monkeypatch):
     key_ctrl = DummyKeyboardController()
     mouse = DummyMouseModule(mouse_ctrl)
     keyboard = DummyKeyboardModule(key_ctrl)
-    sleeps = []
-
     monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
-    monkeypatch.setattr(player.time, "sleep", lambda dt: sleeps.append(dt))
-    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse: (_NeverAbortEvent(), lambda: None))
+    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse, state: (lambda: None))
 
     recording = {
         "events": [
@@ -100,7 +97,7 @@ def test_play_replays_events_in_order(monkeypatch):
 
     result = player.play(recording)
 
-    assert result == {"completed": True, "index": None}
+    assert result == {"completed": True, "index": None, "labels_added": 0}
     assert mouse_ctrl.actions == [
         ("position", (10, 20)),
         ("position", (10, 20)),
@@ -135,6 +132,29 @@ def test_get_key_supports_virtual_keys():
     assert player._get_key(DummyKeyboard, "vk:162") == "VK:162"
 
 
+def test_play_ignores_label_events(monkeypatch):
+    mouse_ctrl = DummyMouseController()
+    key_ctrl = DummyKeyboardController()
+    mouse = DummyMouseModule(mouse_ctrl)
+    keyboard = DummyKeyboardModule(key_ctrl)
+
+    monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
+    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse, state: (lambda: None))
+
+    recording = {
+        "events": [
+            {"dt": 0.0, "type": "label", "payload": {"text": "marker"}},
+            {"dt": 0.0, "type": "key_down", "payload": {"key": "a"}},
+        ],
+        "metadata": {"created_at": "2026-01-01T00:00:00+00:00", "screen_width": 800, "screen_height": 600},
+    }
+
+    result = player.play(recording)
+
+    assert result == {"completed": True, "index": None, "labels_added": 0}
+    assert ("press", "a") in key_ctrl.actions
+
+
 def test_play_releases_modifiers_before_and_after(monkeypatch):
     mouse_ctrl = DummyMouseController()
     key_ctrl = DummyKeyboardController()
@@ -142,8 +162,7 @@ def test_play_releases_modifiers_before_and_after(monkeypatch):
     keyboard = DummyKeyboardModule(key_ctrl)
 
     monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
-    monkeypatch.setattr(player.time, "sleep", lambda dt: None)
-    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse: (_NeverAbortEvent(), lambda: None))
+    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse, state: (lambda: None))
 
     recording = {
         "events": [
@@ -187,7 +206,11 @@ def test_play_returns_false_when_user_input_aborts(monkeypatch):
     keyboard = DummyKeyboardModule(key_ctrl)
 
     monkeypatch.setattr(player, "_import_pynput", lambda: (keyboard, mouse))
-    monkeypatch.setattr(player, "_start_abort_watch", lambda keyboard, mouse: (_AbortNowEvent(), lambda: None))
+    monkeypatch.setattr(
+        player,
+        "_start_abort_watch",
+        lambda keyboard, mouse, state: state["abort_event"].set() or (lambda: None),
+    )
 
     recording = {
         "events": [
@@ -198,7 +221,84 @@ def test_play_returns_false_when_user_input_aborts(monkeypatch):
 
     result = player.play(recording)
 
-    assert result == {"completed": False, "index": -1}
+    assert result == {"completed": False, "index": -1, "labels_added": 0}
+
+
+def test_handle_key_press_queues_label_instead_of_aborting():
+    state = player._make_play_state()
+    state["current_index"] = 5
+
+    key = type("K", (), {"char": "a"})()
+    result = player._handle_key_press(state, key, False)
+
+    assert result is None
+    assert state["abort_event"].is_set() is False
+    assert state["labels_added"] == 1
+    assert state["pending_labels"] == [
+        (5, {"dt": 0.0, "type": "label", "payload": {"text": "key A pressed"}})
+    ]
+
+
+def test_handle_key_press_only_records_first_instance_of_letter():
+    state = player._make_play_state()
+    state["current_index"] = 2
+
+    key = type("K", (), {"char": "a"})()
+
+    player._handle_key_press(state, key, False)
+    player._handle_key_press(state, key, False)
+
+    assert state["labels_added"] == 1
+
+
+def test_handle_key_press_ignores_case_for_letter_labels():
+    state = player._make_play_state()
+    state["current_index"] = 3
+
+    lower = type("K", (), {"char": "a"})()
+    upper = type("K", (), {"char": "A"})()
+
+    player._handle_key_press(state, lower, False)
+    player._handle_key_press(state, upper, False)
+
+    assert state["labels_added"] == 1
+    assert state["pending_labels"][0][1]["payload"]["text"] == "key A pressed"
+
+
+def test_handle_key_press_non_letter_aborts():
+    state = player._make_play_state()
+
+    key = type("K", (), {"char": None})()
+    result = player._handle_key_press(state, key, False)
+
+    assert result is False
+    assert state["abort_event"].is_set() is True
+
+
+def test_apply_pending_labels_inserts_without_index_drift():
+    recording = {
+        "events": [
+            {"dt": 0.0, "type": "key_down", "payload": {"key": "x"}},
+            {"dt": 0.1, "type": "key_down", "payload": {"key": "y"}},
+        ],
+        "metadata": {"created_at": "2026-01-01T00:00:00+00:00", "screen_width": 800, "screen_height": 600},
+    }
+    state = player._make_play_state()
+    state["pending_labels"] = [
+        (-1, {"dt": 0.0, "type": "label", "payload": {"text": "key A pressed"}}),
+        (0, {"dt": 0.0, "type": "label", "payload": {"text": "key B pressed"}}),
+        (0, {"dt": 0.0, "type": "label", "payload": {"text": "key C pressed"}}),
+    ]
+
+    player._apply_pending_labels(recording, state)
+
+    assert recording["events"] == [
+        {"dt": 0.0, "type": "label", "payload": {"text": "key A pressed"}},
+        {"dt": 0.0, "type": "key_down", "payload": {"key": "x"}},
+        {"dt": 0.0, "type": "label", "payload": {"text": "key B pressed"}},
+        {"dt": 0.0, "type": "label", "payload": {"text": "key C pressed"}},
+        {"dt": 0.1, "type": "key_down", "payload": {"key": "y"}},
+    ]
 
 
 def test_handle_abort_input_ignores_injected_events():
@@ -218,18 +318,3 @@ def test_handle_abort_input_stops_on_real_input():
     assert result is False
     assert event.is_set() is True
 
-
-class _NeverAbortEvent:
-    def is_set(self):
-        return False
-
-    def wait(self, timeout):
-        return False
-
-
-class _AbortNowEvent:
-    def is_set(self):
-        return True
-
-    def wait(self, timeout):
-        return True

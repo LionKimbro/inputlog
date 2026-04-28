@@ -70,7 +70,7 @@ def test_cmd_play_reads_and_plays_recording(monkeypatch, tmp_path, capsys):
         "play",
         lambda recording: (
             seen.setdefault("recording", recording),
-            {"completed": True, "index": None},
+            {"completed": True, "index": None, "labels_added": 0},
         )[1],
     )
 
@@ -99,7 +99,7 @@ def test_cmd_play_reports_abort(monkeypatch, tmp_path, capsys):
     monkeypatch.setattr(
         inputlog_app.player,
         "play",
-        lambda recording: {"completed": False, "index": 17},
+        lambda recording: {"completed": False, "index": 17, "labels_added": 0},
     )
 
     inputlog_app.cmd_play()
@@ -108,6 +108,36 @@ def test_cmd_play_reports_abort(monkeypatch, tmp_path, capsys):
 
     assert "Playing recording from" in out
     assert "Playback aborted by user input at event index 17." in out
+
+
+def test_cmd_play_saves_inserted_labels(monkeypatch, tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    def fake_play(recording):
+        recording["events"].append(
+            {"dt": 0.0, "type": "label", "payload": {"text": "key A pressed"}}
+        )
+        return {"completed": True, "index": None, "labels_added": 1}
+
+    monkeypatch.setattr(inputlog_app.player, "play", fake_play)
+
+    inputlog_app.cmd_play()
+
+    out = capsys.readouterr().out
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Inserted 1 playback labels into" in out
+    assert '"type":"label"' in result
 
 
 def test_cmd_trim_rewrites_recording(monkeypatch, tmp_path, capsys):
@@ -176,6 +206,32 @@ def test_cmd_compact_rewrites_recording_compact(tmp_path, capsys):
     assert result == '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":1}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
 
 
+def test_cmd_edit_opens_editor(monkeypatch, tmp_path):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":1}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    seen = {}
+    monkeypatch.setattr(
+        inputlog_app.editor,
+        "edit_recording",
+        lambda path, data: seen.update({"path": path, "data": data}),
+    )
+
+    inputlog_app.cmd_edit()
+
+    assert seen["path"] == recording_path
+    assert seen["data"]["events"][0]["type"] == "mouse_move"
+
+
 def test_cmd_limit_clamps_dt_values(tmp_path, capsys):
     app.reset()
     inputlog_app.declare()
@@ -198,3 +254,25 @@ def test_cmd_limit_clamps_dt_values(tmp_path, capsys):
     assert "Limited recording in" in out
     assert "trim=0.1" in out
     assert result == '{"events":[{"dt":0.1,"type":"mouse_move","payload":{"x":1,"y":1}},{"dt":0.05,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+
+
+def test_cmd_trimshift_rewrites_modifier_repeats(tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"shift"}},{"dt":0.01,"type":"key_down","payload":{"key":"shift"}},{"dt":0.02,"type":"key_down","payload":{"key":"f"}},{"dt":0.03,"type":"key_down","payload":{"key":"shift"}},{"dt":0.04,"type":"key_up","payload":{"key":"shift"}},{"dt":0.05,"type":"key_down","payload":{"key":"shift"}},{"dt":0.06,"type":"key_up","payload":{"key":"shift"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    inputlog_app.cmd_trimshift()
+
+    out = capsys.readouterr().out
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Trimmed modifier repeats in" in out
+    assert result == '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"shift"}},{"dt":0.02,"type":"key_down","payload":{"key":"f"}},{"dt":0.04,"type":"key_up","payload":{"key":"shift"}},{"dt":0.05,"type":"key_down","payload":{"key":"shift"}},{"dt":0.06,"type":"key_up","payload":{"key":"shift"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
