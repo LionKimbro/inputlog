@@ -1,3 +1,7 @@
+import json
+import time
+from pathlib import Path
+
 import lionscliapp as app
 
 from inputlog import __version__
@@ -17,6 +21,36 @@ def cmd_rec():
     print(f"Saved recording to {path}")
 
 
+def cmd_amend():
+    path = app.get_path("recording.json", "p")
+    print("Amend recording started. Press Ctrl+Shift+Alt+R to stop.")
+    new_data = recorder.record()
+
+    if path.exists():
+        data = app.read_json("recording.json", "p")
+        data["events"].extend(new_data["events"])
+        app.write_json("recording.json", data, "p0")
+        print(f"Amended recording in {path}")
+    else:
+        app.write_json("recording.json", new_data, "p0")
+        print(f"Saved recording to {path}")
+
+
+def cmd_append():
+    source_path = _get_append_path()
+    source_data = json.loads(source_path.read_text(encoding="utf-8"))
+    path = app.get_path("recording.json", "p")
+
+    if path.exists():
+        data = app.read_json("recording.json", "p")
+        data["events"].extend(source_data["events"])
+        app.write_json("recording.json", data, "p0")
+        print(f"Appended recording from {source_path} into {path}")
+    else:
+        app.write_json("recording.json", source_data, "p0")
+        print(f"Saved recording to {path}")
+
+
 def cmd_play():
     path = app.get_path("recording.json", "p")
     data = app.read_json("recording.json", "p")
@@ -29,6 +63,7 @@ def cmd_play():
         print("Playback complete.")
     else:
         print(f"Playback aborted by user input at event index {result['index']}.")
+    _write_play_report(result)
 
 
 def cmd_trim():
@@ -82,7 +117,7 @@ def cmd_test():
 
 
 def cmd_default():
-    print("Tkinter UI is not implemented yet. Use: inputlog rec | inputlog play | inputlog print | inputlog trim | inputlog trimshift | inputlog limit | inputlog expand | inputlog compact | inputlog edit")
+    print("Tkinter UI is not implemented yet. Use: inputlog rec | inputlog amend | inputlog --append other.json append | inputlog play | inputlog print | inputlog trim | inputlog trimshift | inputlog limit | inputlog expand | inputlog compact | inputlog edit")
 
 
 def declare():
@@ -93,9 +128,17 @@ def declare():
     app.declare_projectdir(".inputlog")
     app.declare_key("trim", "0.1")
     app.describe_key("trim", "Maximum dt used by the limit command.")
+    app.declare_key("append", "")
+    app.describe_key("append", "Path to a prior inputlog JSON file used by the append command.")
+    app.declare_key("report", "")
+    app.describe_key("report", "Path to write a completion-status report after 'play' (empty = no report).")
 
     app.declare_cmd("rec", cmd_rec)
     app.describe_cmd("rec", "Record input events until the stop hotkey is pressed.")
+    app.declare_cmd("amend", cmd_amend)
+    app.describe_cmd("amend", "Record a fresh segment and append it to .inputlog/recording.json.")
+    app.declare_cmd("append", cmd_append)
+    app.describe_cmd("append", "Append events from another inputlog JSON file into .inputlog/recording.json.")
     app.declare_cmd("play", cmd_play)
     app.describe_cmd("play", "Replay input events from .inputlog/recording.json.")
     app.declare_cmd("trim", cmd_trim)
@@ -125,5 +168,33 @@ if __name__ == "__main__":
     main()
 
 
+def _write_play_report(result):
+    report_path_str = app.ctx["report"]
+    if not report_path_str:
+        return
+    status = "normal" if result["completed"] else "user-aborted"
+    report = {
+        "ts": str(int(time.time())),
+        "completion-status": status,
+        "abort-index": result["index"],
+        "labels-added": result["labels_added"],
+    }
+    Path(report_path_str).expanduser().resolve().write_text(
+        json.dumps(report), encoding="utf-8"
+    )
+
+
 def _print_event(event):
     print(recorder.format_event(event), flush=True)
+
+
+def _get_append_path():
+    raw = app.ctx["append"]
+    if not raw:
+        raise ValueError("append command requires --append <path-to-json>")
+
+    path = Path(raw).expanduser()
+    if not path.is_absolute():
+        path = app.execroot.get_execroot() / path
+
+    return path.resolve()

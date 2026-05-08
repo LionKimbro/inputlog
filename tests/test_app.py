@@ -32,6 +32,119 @@ def test_cmd_rec_writes_recording_json(monkeypatch, tmp_path, capsys):
     assert recording_path.exists()
 
 
+def test_cmd_amend_appends_events_to_existing_recording(monkeypatch, tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        inputlog_app.recorder,
+        "record",
+        lambda: {
+            "events": [{"dt": 0.1, "type": "key_up", "payload": {"key": "a"}}],
+            "metadata": {
+                "created_at": "2026-01-02T00:00:00+00:00",
+                "screen_width": 1024,
+                "screen_height": 768,
+            },
+        },
+    )
+
+    inputlog_app.cmd_amend()
+
+    out = capsys.readouterr().out
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Amend recording started." in out
+    assert "Amended recording in" in out
+    assert result == '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"a"}},{"dt":0.1,"type":"key_up","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+
+
+def test_cmd_amend_creates_recording_when_missing(monkeypatch, tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+
+    monkeypatch.setattr(
+        inputlog_app.recorder,
+        "record",
+        lambda: {
+            "events": [{"dt": 0.0, "type": "mouse_move", "payload": {"x": 1, "y": 2}}],
+            "metadata": {
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "screen_width": 800,
+                "screen_height": 600,
+            },
+        },
+    )
+
+    inputlog_app.cmd_amend()
+
+    out = capsys.readouterr().out
+    recording_path = tmp_path / ".inputlog" / "recording.json"
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Amend recording started." in out
+    assert "Saved recording to" in out
+    assert result == '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":2}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+
+
+def test_cmd_append_appends_events_from_other_log(tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+    app.ctx["append"] = "prior.json"
+
+    project_dir = tmp_path / ".inputlog"
+    project_dir.mkdir(parents=True)
+    recording_path = project_dir / "recording.json"
+    recording_path.write_text(
+        '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+    (tmp_path / "prior.json").write_text(
+        '{"events":[{"dt":0.1,"type":"key_up","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-02T00:00:00+00:00","screen_width":1024,"screen_height":768}}',
+        encoding="utf-8",
+    )
+
+    inputlog_app.cmd_append()
+
+    out = capsys.readouterr().out
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Appended recording from" in out
+    assert result == '{"events":[{"dt":0.0,"type":"key_down","payload":{"key":"a"}},{"dt":0.1,"type":"key_up","payload":{"key":"a"}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+
+
+def test_cmd_append_creates_recording_when_missing(tmp_path, capsys):
+    app.reset()
+    inputlog_app.declare()
+    app.execroot.g["execroot"] = tmp_path
+    app.ctx["append"] = "prior.json"
+
+    (tmp_path / "prior.json").write_text(
+        '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":2}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}',
+        encoding="utf-8",
+    )
+
+    inputlog_app.cmd_append()
+
+    out = capsys.readouterr().out
+    recording_path = tmp_path / ".inputlog" / "recording.json"
+    result = recording_path.read_text(encoding="utf-8")
+
+    assert "Saved recording to" in out
+    assert result == '{"events":[{"dt":0.0,"type":"mouse_move","payload":{"x":1,"y":2}}],"metadata":{"created_at":"2026-01-01T00:00:00+00:00","screen_width":800,"screen_height":600}}\n'
+
+
 def test_cmd_test_prints_events(monkeypatch, capsys):
     app.reset()
     inputlog_app.declare()
