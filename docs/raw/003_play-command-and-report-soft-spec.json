@@ -1,0 +1,374 @@
+{
+  "document": {
+    "document-id": "inputlog.play-command-and-report.softspec.v1",
+    "title": "inputlog Play Command and Completion Report",
+    "tags": [
+      "inputlog",
+      "playback",
+      "cli",
+      "json",
+      "report",
+      "softspec",
+      "automation"
+    ],
+    "purpose": "Document how another project invokes inputlog playback, summarize the playback capability, and define the soft structure and meaning of the JSON completion report.",
+    "status": "draft",
+    "created": "2026-06-20"
+  },
+  "overview": {
+    "description": "inputlog replays a named recording of keyboard and mouse events. A caller may request a JSON report so it can distinguish normal completion from a playback stopped by physical user input.",
+    "primary-invocation": "inputlog play --recording <name-of-recording> --report <path-to-report-json>",
+    "integration-contract": [
+      "The named recording is loaded and replayed in event order.",
+      "The command prints human-readable progress to standard output.",
+      "When --report is non-empty, inputlog creates a machine-readable lifecycle report before loading or replaying the recording.",
+      "Playback does not start unless the initial report has been created successfully.",
+      "The report is atomically updated as the command advances through recording-load, playback, recording-save, and complete stages.",
+      "A report with completion-status normal means the recording reached the end.",
+      "A report with completion-status user-aborted means physical user input stopped playback.",
+      "A report with completion-status error describes a caught load, playback, recording-save, or other command failure.",
+      "A report left in completion-status running means the command did not reach a final report update; the process exit state and stage should be inspected."
+    ]
+  },
+  "invocation": {
+    "command": "inputlog play --recording <name-of-recording> --report <path-to-report-json>",
+    "example": "inputlog play --recording login-sequence --report C:/work/run-state/inputlog-report.json",
+    "arguments": {
+      "play": {
+        "kind": "command",
+        "required": true,
+        "description": "Replay the active named recording."
+      },
+      "--recording": {
+        "kind": "option",
+        "value-type": "string",
+        "required": false,
+        "default": "default",
+        "description": "Select the recording name. The value is a logical name, not the report path and normally not a filename.",
+        "resolution": "By default, the name resolves to .inputlog/recordings/<name>.json under the inputlog project root.",
+        "notes": [
+          "The recordings directory may be changed through the projpath.recordings setting.",
+          "The selected name is copied into the report's recording field."
+        ]
+      },
+      "--report": {
+        "kind": "option",
+        "value-type": "file-path",
+        "required": false,
+        "default": "",
+        "description": "Select the JSON file that receives the completion report.",
+        "path-behavior": [
+          "A leading ~ is expanded to the user's home directory.",
+          "A relative path is resolved from the process working directory.",
+          "An existing file is replaced.",
+          "Missing parent directories are created.",
+          "Each update is written to a temporary file in the report directory and atomically replaces the destination.",
+          "An empty value disables report writing."
+        ]
+      }
+    },
+    "preconditions": [
+      "The inputlog executable and its playback dependency, pynput, are installed.",
+      "The selected recording file exists and contains valid inputlog recording JSON.",
+      "The process has permission to inject keyboard and mouse input.",
+      "If a report is requested, inputlog can create or write its destination directory and file."
+    ]
+  },
+  "basic-capabilities": {
+    "playback": [
+      "Replays recorded mouse movement.",
+      "Replays mouse button down and up events for left, right, and middle buttons.",
+      "Replays mouse scrolling.",
+      "Replays keyboard key down and key up events.",
+      "Waits for each event's recorded dt delay.",
+      "Moves the pointer to the first recorded mouse position before replaying events.",
+      "Ignores label events during playback.",
+      "Releases common modifier keys before and after playback as a safety measure."
+    ],
+    "physical-user-input-during-playback": {
+      "description": "inputlog watches for non-injected keyboard and mouse input while it is replaying.",
+      "abort-behavior": [
+        "Physical mouse movement, clicking, or scrolling aborts playback.",
+        "A physical non-letter key press aborts playback.",
+        "A physical alphabetic key press does not abort playback; it requests a label marking where that letter was pressed.",
+        "Only the first physical press of each letter, case-insensitively, adds a label during one playback run."
+      ],
+      "recording-mutation": [
+        "Requested letter labels are inserted into the recording after playback completes or is aborted.",
+        "If one or more labels were added, the selected recording file is rewritten.",
+        "labels-added in the report tells the caller how many labels were inserted."
+      ]
+    },
+    "standard-output": {
+      "normal-completion": "Playback complete.",
+      "user-abort": "Playback aborted by user input at event index <index>.",
+      "notes": [
+        "Standard output is intended for humans.",
+        "Automations should use the JSON report for handled completion status."
+      ]
+    }
+  },
+  "report-lifecycle": {
+    "write-time": "An initial running report is created before the recording is loaded. It is updated before each significant stage and finalized after normal completion, user abort, or a caught error.",
+    "write-format": "A single compact UTF-8 JSON object. Formatting and trailing-newline behavior should not be treated as semantic.",
+    "overwrite-policy": "The report path is replaced rather than appended.",
+    "stages": [
+      "initializing: the initial report exists and playback setup has not advanced to recording load.",
+      "recording-load: inputlog is resolving, reading, or decoding the selected recording.",
+      "playback: inputlog is preparing or replaying input events.",
+      "recording-save: inputlog is saving labels added by physical letter-key presses.",
+      "complete: playback reached a handled final outcome."
+    ],
+    "error-reporting": [
+      "Missing or unreadable recordings produce completion-status error at stage recording-load.",
+      "Malformed recording JSON produces completion-status error at stage recording-load.",
+      "Unsupported or malformed events, missing playback dependencies, and input-injection failures produce completion-status error at stage playback.",
+      "Failure to save newly inserted labels produces completion-status error at stage recording-save.",
+      "The original exception is re-raised after the error report is written, allowing the process to exit unsuccessfully."
+    ],
+    "report-write-safety": [
+      "The initial report is a prerequisite for playback. If it cannot be written, the command fails before loading the recording or injecting input.",
+      "Report updates are atomic. A failed later update leaves the preceding complete JSON report at the destination.",
+      "If both the command operation and its error-report update fail, inputlog preserves the earlier lifecycle report, writes a diagnostic to standard error, and re-raises the original command exception.",
+      "No program can guarantee creation of a file at a destination that the operating system refuses to make writable. inputlog handles this boundary by refusing to start playback unless the initial report succeeds."
+    ],
+    "caller-guidance": [
+      "Wait for the inputlog process to exit before reading the report.",
+      "Treat a missing or unreadable report as a pre-playback reporting failure.",
+      "Treat completion-status running after process exit as an interrupted command or failed final report update, not as success.",
+      "Use ts and recording to help verify that a report belongs to the expected run.",
+      "Use completion-status, stage, and error together when diagnosing failures.",
+      "Do not infer normal completion solely from process exit or standard output."
+    ]
+  },
+  "softspec": {
+    "types": {
+      "unix-seconds-string": {
+        "type": "string",
+        "semantic_type": "unix-timestamp-seconds",
+        "description": "Whole Unix epoch seconds encoded as a decimal JSON string.",
+        "constraints": {
+          "pattern": "^[0-9]+$"
+        },
+        "example": "1781982000",
+        "notes": [
+          "The current representation is a string, not a JSON number.",
+          "The value records report creation time with one-second resolution."
+        ]
+      },
+      "event-index": {
+        "type": "integer",
+        "semantic_type": "zero-based-recording-event-index",
+        "description": "An index into the recording's event array at the point where an abort was observed.",
+        "constraints": {
+          "minimum": -1
+        },
+        "notes": [
+          "-1 means the abort was observed before playback began processing event index 0.",
+          "A non-negative value identifies the current event position when the abort was detected.",
+          "Because abort detection can occur before or after replaying the indexed event, the value is a location marker and not a guarantee that the indexed event did or did not execute.",
+          "The index refers to the event array loaded for this run, before newly requested playback labels are inserted."
+        ]
+      }
+    },
+    "schemas": {
+      "play-completion-report": {
+        "title": "Play Completion Report",
+        "description": "A JSON object written after inputlog playback reaches a handled completion state.",
+        "structure": {
+          "type": "object",
+          "keys": {
+            "ts": {
+              "type": "unix-seconds-string",
+              "required": true,
+              "description": "Time at which inputlog wrote this version of the lifecycle report."
+            },
+            "recording": {
+              "type": "string",
+              "semantic_type": "inputlog-recording-name",
+              "required": true,
+              "description": "The logical recording name selected for this playback run.",
+              "example": "login-sequence",
+              "notes": [
+                "This is the --recording value, not the resolved recording file path."
+              ]
+            },
+            "completion-status": {
+              "type": "string",
+              "semantic_type": "play-completion-status",
+              "required": true,
+              "description": "The current lifecycle state or final outcome of playback.",
+              "vocabulary": {
+                "running": "The command has created its report and is currently at the stage named by stage, or it exited before a later report update could be committed.",
+                "normal": "Playback reached the end of the recording.",
+                "user-aborted": "Playback stopped because inputlog detected physical user input that is treated as an abort.",
+                "error": "The command caught a failure. The stage and error fields describe where and why it failed."
+              },
+              "notes": [
+                "normal, user-aborted, and error are final statuses.",
+                "running is non-final and must not be interpreted as success after the process exits.",
+                "Consumers should tolerate future vocabulary additions and treat unknown values as non-normal unless explicitly supported."
+              ]
+            },
+            "stage": {
+              "type": "string",
+              "semantic_type": "play-lifecycle-stage",
+              "required": true,
+              "description": "The operation inputlog was entering, performing, or completing when this report version was written.",
+              "vocabulary": {
+                "initializing": "The initial report has been created.",
+                "recording-load": "The selected recording is being resolved, read, and decoded.",
+                "playback": "Playback is being prepared or performed.",
+                "recording-save": "Playback-added labels are being saved to the recording.",
+                "complete": "A handled playback outcome has been reached."
+              },
+              "notes": [
+                "When completion-status is error, stage identifies the operation that raised the original exception.",
+                "When completion-status is running after process exit, stage identifies the last successfully reported lifecycle boundary."
+              ]
+            },
+            "abort-index": {
+              "type": [
+                "event-index",
+                "null"
+              ],
+              "required": true,
+              "description": "Location in the event stream where a user abort was observed.",
+              "rules": [
+                "Must be null when completion-status is normal.",
+                "Must be an event-index when completion-status is user-aborted.",
+                "May be null or retain a known value when completion-status is running or error."
+              ]
+            },
+            "labels-added": {
+              "type": "integer",
+              "required": true,
+              "description": "Number of letter-marker label events inserted into the recording during this playback run.",
+              "constraints": {
+                "minimum": 0
+              },
+              "notes": [
+                "A positive value means the recording file was rewritten before the report was written.",
+                "This count may be present with normal, user-aborted, running, or error status."
+              ]
+            },
+            "error": {
+              "type": [
+                "object",
+                "null"
+              ],
+              "required": true,
+              "description": "Machine-readable and human-readable information about a caught command failure.",
+              "rules": [
+                "Must be null when completion-status is running, normal, or user-aborted.",
+                "Must be an object when completion-status is error."
+              ],
+              "keys": {
+                "type": {
+                  "type": "string",
+                  "required": true,
+                  "description": "The exception class name.",
+                  "example": "JSONDecodeError"
+                },
+                "message": {
+                  "type": "string",
+                  "required": true,
+                  "description": "The exception message intended to help diagnose the failure."
+                }
+              },
+              "additional_keys": true,
+              "notes": [
+                "Consumers should primarily branch on completion-status and stage rather than matching exact error messages.",
+                "Error messages are diagnostic text and are not a stable vocabulary."
+              ]
+            }
+          },
+          "additional_keys": true
+        },
+        "compatibility-guidance": [
+          "Consumers should require and interpret the seven documented keys.",
+          "Consumers should ignore unknown additional keys so the report can grow compatibly.",
+          "Consumers should not depend on JSON key order, whitespace, or the presence of a trailing newline."
+        ]
+      }
+    }
+  },
+  "examples": {
+    "normal-completion": {
+      "description": "The recording reached its end and no playback labels were inserted.",
+      "report": {
+        "ts": "1781982000",
+        "recording": "login-sequence",
+        "completion-status": "normal",
+        "stage": "complete",
+        "abort-index": null,
+        "labels-added": 0,
+        "error": null
+      }
+    },
+    "user-abort": {
+      "description": "Physical user input stopped playback while inputlog was at event position 17.",
+      "report": {
+        "ts": "1781982012",
+        "recording": "login-sequence",
+        "completion-status": "user-aborted",
+        "stage": "complete",
+        "abort-index": 17,
+        "labels-added": 0,
+        "error": null
+      }
+    },
+    "abort-before-first-event-with-label": {
+      "description": "A letter marker was requested before event 0, then other physical input caused an abort.",
+      "report": {
+        "ts": "1781982025",
+        "recording": "login-sequence",
+        "completion-status": "user-aborted",
+        "stage": "complete",
+        "abort-index": -1,
+        "labels-added": 1,
+        "error": null
+      }
+    },
+    "malformed-recording": {
+      "description": "The report was created successfully, but the selected recording could not be decoded as JSON.",
+      "report": {
+        "ts": "1781982040",
+        "recording": "login-sequence",
+        "completion-status": "error",
+        "stage": "recording-load",
+        "abort-index": null,
+        "labels-added": 0,
+        "error": {
+          "type": "JSONDecodeError",
+          "message": "Expecting property name enclosed in double quotes"
+        }
+      }
+    },
+    "interrupted-or-report-update-failed": {
+      "description": "The process exited while the last durable report still said playback was running. This is not a successful outcome.",
+      "report": {
+        "ts": "1781982050",
+        "recording": "login-sequence",
+        "completion-status": "running",
+        "stage": "playback",
+        "abort-index": null,
+        "labels-added": 0,
+        "error": null
+      }
+    }
+  },
+  "consumer-decision-rule": {
+    "steps": [
+      "Start inputlog with a fresh report path.",
+      "Wait for the process to exit.",
+      "Confirm that the report exists and parses as JSON.",
+      "Confirm that recording identifies the expected recording and ts is recent enough for the run.",
+      "If completion-status is normal, continue the caller's workflow.",
+      "If completion-status is user-aborted, stop or branch using abort-index and labels-added as diagnostic context.",
+      "If completion-status is error, treat the run as failed and inspect stage, error.type, and error.message.",
+      "If completion-status is running after process exit, treat the run as interrupted or incompletely reported.",
+      "For a missing report, invalid report, or unknown completion-status, treat the run as unsuccessful or indeterminate."
+    ]
+  }
+}
